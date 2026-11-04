@@ -22,6 +22,8 @@ Jeden kod w Rust ([egui](https://github.com/emilk/egui)) działa jako **natywna 
   z uwzględnieniem materiału, szerokości taśmy i możliwości zgrzewarki; spadek napięcia i straty w niklu.
 - **BMS** — lista BMS-ów pasujących do pakietu (Daly, JBD, JK + własne), schemat podłączenia B−/P−/C−
   z bezpiecznikiem i NTC, tabela pinów wtyczki balansera i kolejność podłączania (także w PDF).
+- **Mapa ciepła** — rozpływ prądu w pakiecie: najgorętsze paski niklu, przeciążone odcinki taśmy, nierównomierne
+  obciążenie ogniw, wpływ miejsca podłączenia przewodów i jakości zgrzewów.
 - **PDF do druku** — góra i dół w skali 1:1 (gdy mieszczą się na A4) z linijką kontrolną, tabela odczepów
   i lista kontrolna blaszek — do ręcznego zgrzewania.
 - **Moduły** — duże pakiety z modułów łączonych szeregowo i równolegle: schemat, numeracja balansera,
@@ -106,7 +108,7 @@ cd app && trunk serve          # http://127.0.0.1:8080
 ## Struktura
 
 ```
-core/        pakiet-core — logika bez GUI: baza ogniw i BMS, obliczenia, układ i połączenia, moduły, G-code
+core/        pakiet-core — logika bez GUI: baza ogniw i BMS, obliczenia, układ i połączenia, mapa ciepła, moduły, G-code
 app/         pakieciarka — GUI (egui/eframe), natywnie i WASM
   src/app.rs       okno, zakładki, panel konfiguracji
   src/draw.rs      rysowanie pakietu, modułów i podglądu G-code
@@ -123,7 +125,8 @@ scripts/     budowanie i instalacja AppImage
 ## Rozwój
 
 ```sh
-cargo test                     # testy rdzenia (obliczenia, układ, G-code) i aplikacji (zapis, PDF)
+cargo test                     # testy rdzenia (obliczenia, układ, G-code, mapa ciepła) i aplikacji (zapis, PDF)
+scripts/docs-screenshots.sh    # odtwarza zrzuty do docs/img na przykładowych danych
 ```
 
 Opcje uruchomienia przydatne przy testach i zrzutach ekranu (wersja natywna):
@@ -136,7 +139,7 @@ Opcje uruchomienia przydatne przy testach i zrzutach ekranu (wersja natywna):
 | `--rozmiar 1500x950` | rozmiar okna |
 | `plik.json` | import projektu |
 | `PAKIECIARKA_SCREENSHOT=plik.ppm` | zapisuje zrzut okna i kończy program |
-| `PAKIECIARKA_SCROLL=px` | przewinięcie zakładki BMS (do zrzutów) |
+| `PAKIECIARKA_SCROLL=px` | przewinięcie zakładki Układ / BMS (do zrzutów) |
 | `XDG_DATA_HOME=katalog` | osobny katalog danych (nie rusza Twoich projektów) |
 
 ### Konwencje

@@ -2,6 +2,7 @@
 
 use egui::{pos2, vec2, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 use pakiet_core::gcode::{to_machine, Flip, GcodeOutput, GcodeSettings};
+use pakiet_core::heat::HeatResult;
 use pakiet_core::layout::{Layout, Side, WeldSpot};
 use pakiet_core::modules::ModulePlan;
 
@@ -59,6 +60,60 @@ pub struct PackView<'a> {
     pub labels: bool,
     /// Numery ogniw #1…#N
     pub numbers: bool,
+    /// Mapa ciepła: kolory pasków wg ciepła, ogniw wg prądu
+    pub heat: Option<&'a HeatResult>,
+}
+
+/// Skala kolorów mapy ciepła: 0 = niebieski, 0,33 = zielony, 0,66 = żółty, 1 = czerwony.
+pub fn heat_color(t: f64) -> Color32 {
+    let stops = [(0.0, [40.0, 90.0, 200.0]), (0.33, [40.0, 170.0, 90.0]), (0.66, [240.0, 200.0, 40.0]), (1.0, [220.0, 40.0, 30.0])];
+    let t = t.clamp(0.0, 1.0);
+    for w in stops.windows(2) {
+        let ((t0, c0), (t1, c1)) = (w[0], w[1]);
+        if t <= t1 {
+            let k = (t - t0) / (t1 - t0);
+            let c: Vec<u8> = (0..3).map(|i| (c0[i] + (c1[i] - c0[i]) * k) as u8).collect();
+            return Color32::from_rgb(c[0], c[1], c[2]);
+        }
+    }
+    Color32::from_rgb(220, 40, 30)
+}
+
+fn cell_current_range(h: &HeatResult) -> (f64, f64) {
+    h.cells.iter().fold((f64::MAX, 0.0f64), |(a, b), c| (a.min(c.current_a), b.max(c.current_a)))
+}
+
+/// Zakres skali ogniw: odchyłka prądu od średniej ±20% = pełna skala kolorów.
+const CELL_SPREAD: f64 = 0.2;
+
+fn cell_avg(h: &HeatResult) -> f64 {
+    h.cells.iter().map(|c| c.current_a).sum::<f64>() / h.cells.len().max(1) as f64
+}
+
+pub fn draw_heat_legend(ui: &mut Ui, h: &HeatResult) {
+    let bar = |ui: &mut Ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(120.0, 12.0), Sense::hover());
+        let n = 24;
+        for i in 0..n {
+            let x0 = rect.left() + rect.width() * i as f32 / n as f32;
+            let r = Rect::from_min_max(pos2(x0, rect.top()), pos2(x0 + rect.width() / n as f32 + 0.5, rect.bottom()));
+            ui.painter().rect_filled(r, 0.0, heat_color(i as f64 / (n - 1) as f64));
+        }
+    };
+    let (mn, mx) = cell_current_range(h);
+    let avg = cell_avg(h);
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Paski niklu — ciepło: 0");
+        bar(ui);
+        ui.label(format!("{:.3} W (najgorętszy)", h.max_link_w));
+        ui.add_space(14.0);
+        ui.label(format!("Ogniwa — prąd względem średniej {avg:.2} A: −{:.0}%", CELL_SPREAD * 100.0));
+        bar(ui);
+        ui.label(format!("+{:.0}%", CELL_SPREAD * 100.0));
+        ui.label(egui::RichText::new(format!("(w pakiecie {mn:.2}–{mx:.2} A)")).small());
+        ui.add_space(14.0);
+        ui.label("⚡ obwódka = przewód B+ / B−");
+    });
 }
 
 /// Rysuje jedną stronę pakietu. Zwraca indeks ogniwa pod kursorem.
@@ -94,16 +149,28 @@ pub fn draw_pack(ui: &mut Ui, layout: &Layout, view: &PackView, size: Vec2) -> O
     let first = tr(layout.cells[0].x, layout.cells[0].y);
     let pin1 = pack_outline(&painter, corners, first, layout.radius as f32 * fit.sc, dark);
 
-    // ogniwa
-    for c in &layout.cells {
-        painter.circle(tr(c.x, c.y), r, group_color(c.group, dark), Stroke::new(1.0, Color32::from_black_alpha(90)));
+    // ogniwa (w mapie ciepła: kolor wg prądu ogniwa)
+    let avg = view.heat.map(cell_avg);
+    for (i, c) in layout.cells.iter().enumerate() {
+        let fill = match (view.heat, avg) {
+            (Some(h), Some(avg)) if avg > 1e-12 => {
+                let t = 0.5 + (h.cells[i].current_a / avg - 1.0) / (2.0 * CELL_SPREAD);
+                heat_color(t).gamma_multiply(0.85)
+            }
+            _ => group_color(c.group, dark),
+        };
+        painter.circle(tr(c.x, c.y), r, fill, Stroke::new(1.0, Color32::from_black_alpha(90)));
     }
 
     // blaszki: pod biegunem każdego ogniwa oraz paski między sąsiadami
     let strip_w = (8.0 * fit.sc).min(r * 0.95).max(1.5);
-    for link in layout.links_on(view.side) {
+    for (li, link) in layout.links.iter().enumerate().filter(|(_, l)| l.side == view.side) {
         let (a, b) = (&layout.cells[link.a], &layout.cells[link.b]);
-        let col = if link.series { SERIES } else { NICKEL };
+        let col = match view.heat {
+            Some(h) => heat_color(h.links[li].heat_w / h.max_link_w.max(1e-12)),
+            None if link.series => SERIES,
+            None => NICKEL,
+        };
         painter.line_segment([tr(a.x, a.y), tr(b.x, b.y)], Stroke::new(strip_w, col));
     }
     for c in &layout.cells {
@@ -134,7 +201,10 @@ pub fn draw_pack(ui: &mut Ui, layout: &Layout, view: &PackView, size: Vec2) -> O
                 painter.text(
                     p + vec2(0.0, r * 0.62),
                     Align2::CENTER_CENTER,
-                    format!("G{}", c.group + 1),
+                    match view.heat {
+                        Some(h) => format!("{:.1}A", h.cells[i].current_a),
+                        None => format!("G{}", c.group + 1),
+                    },
                     FontId::proportional((r * 0.38).clamp(8.0, 13.0)),
                     Color32::from_gray(30),
                 );
@@ -143,6 +213,19 @@ pub fn draw_pack(ui: &mut Ui, layout: &Layout, view: &PackView, size: Vec2) -> O
     }
 
     pin1_dot(&painter, first, pin1, r);
+
+    // mapa ciepła: miejsca przylutowania przewodów głównych
+    if let Some(h) = view.heat {
+        for (tap, cell, name, col) in [(0, h.lead_neg_cell, "⚡ B−", NEG), (layout.s, h.lead_pos_cell, "⚡ B+", POS)] {
+            if layout.plates.iter().any(|p| p.tap == tap && p.side == view.side) {
+                let c = &layout.cells[cell];
+                let p = tr(c.x, c.y);
+                painter.circle_stroke(p, r + 3.0, Stroke::new(3.0, col));
+                // znak z boku ogniwa — w środku blaszki stoi etykieta odczepu
+                tag(&painter, p + vec2(r * 0.75, -r * 0.75), name, (r * 0.42).clamp(8.0, 12.0), Color32::WHITE, col);
+            }
+        }
+    }
 
     // punkty zgrzewów
     if let Some(spots) = view.spots {

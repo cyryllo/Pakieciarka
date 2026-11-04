@@ -2,6 +2,7 @@ use crate::draw::{self, PackView};
 use crate::bms_ui::BmsEdit;
 use crate::library::{CellEdit, Pending};
 use pakiet_core::bms::{builtin_bms, Bms};
+use pakiet_core::heat::{simulate, HeatResult, HeatSettings, LeadPoint};
 use crate::platform::{self, Inbox};
 use crate::store::{self, SavedProject};
 use egui::{Color32, RichText, Ui};
@@ -39,6 +40,10 @@ pub struct Project {
     pub gcode: GcodeSettings,
     /// Wybrany model BMS (kopia danych)
     pub bms: Option<Bms>,
+    /// Mapa ciepła: rezystancja jednego punktu zgrzewu [mΩ]
+    pub heat_weld_mohm: f64,
+    /// Mapa ciepła: miejsce przylutowania przewodów B+ / B−
+    pub heat_lead: LeadPoint,
 }
 
 impl Project {
@@ -63,6 +68,8 @@ impl Default for Project {
             mod_parallel: 1,
             gcode: GcodeSettings::default(),
             bms: None,
+            heat_weld_mohm: 0.5,
+            heat_lead: LeadPoint::Center,
         }
     }
 }
@@ -92,6 +99,7 @@ struct ViewOpts {
     show_spots: bool,
     labels: bool,
     numbers: bool,
+    heatmap: bool,
     gcode_file: String,
     /// Id projektu w bibliotece, który jest otwarty
     current_id: Option<String>,
@@ -107,6 +115,7 @@ impl Default for ViewOpts {
             show_spots: false,
             labels: true,
             numbers: true,
+            heatmap: false,
             gcode_file: "pakiet".into(),
             current_id: None,
             disclaimer_ok: 0,
@@ -120,6 +129,8 @@ struct Cache {
     layout: Option<Layout>,
     gcode_key: String,
     gcode: GcodeOutput,
+    heat_key: String,
+    heat: Option<HeatResult>,
 }
 
 pub struct PakieciarkaApp {
@@ -270,6 +281,23 @@ impl PakieciarkaApp {
         self.cache.layout.clone().unwrap()
     }
 
+    /// Rozpływ prądu i ciepło (wynik zapamiętany, liczony ponownie tylko po zmianie danych).
+    fn heat(&mut self, layout: &Layout, st: &PackStats) -> HeatResult {
+        let pr = &self.project;
+        let rec = recommendations(&pr.cell, st, &pr.strip_settings(), layout.min_series_links, layout.pitch);
+        let set = HeatSettings {
+            weld_mohm_per_spot: pr.heat_weld_mohm,
+            spots_per_terminal: pr.gcode.spots_per_cell,
+            lead: pr.heat_lead,
+        };
+        let key = format!("{}|{}|{:?}|{:?}|{}|{:?}", self.cache.layout_key, pr.cell.ir_mohm, rec.strip, set, pr.load_a, pr.strip);
+        if key != self.cache.heat_key || self.cache.heat.is_none() {
+            self.cache.heat = Some(simulate(layout, pr.cell.ir_mohm, &rec.strip, pr.load_a, &set));
+            self.cache.heat_key = key;
+        }
+        self.cache.heat.clone().unwrap()
+    }
+
     fn gcode(&mut self, layout: &Layout) -> GcodeOutput {
         let key = serde_json::to_string(&self.project.gcode).unwrap_or_default();
         if key != self.cache.gcode_key {
@@ -382,17 +410,10 @@ impl eframe::App for PakieciarkaApp {
                 egui::ScrollArea::vertical().show(ui, |ui| self.tab_calc(ui, &stats, &rec, &layout));
             }
             Tab::Layout => {
-                egui::ScrollArea::vertical().show(ui, |ui| self.tab_layout(ui, &layout, &stats));
+                scroll_area().show(ui, |ui| self.tab_layout(ui, &layout, &stats));
             }
             Tab::Bms => {
-                #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-                let mut area = egui::ScrollArea::vertical();
-                // PAKIECIARKA_SCROLL=px — przewinięcie do zrzutów ekranu (testy)
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(px) = std::env::var("PAKIECIARKA_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
-                    area = area.vertical_scroll_offset(px);
-                }
-                area.show(ui, |ui| self.tab_bms(ui, &layout, &stats));
+                        scroll_area().show(ui, |ui| self.tab_bms(ui, &layout, &stats));
             }
             Tab::Modules => {
                 egui::ScrollArea::vertical().show(ui, |ui| self.tab_modules(ui));
@@ -700,6 +721,8 @@ impl PakieciarkaApp {
             ui.checkbox(&mut self.view.labels, "etykiety");
             ui.checkbox(&mut self.view.numbers, "numery ogniw");
             ui.checkbox(&mut self.view.show_spots, "punkty zgrzewów");
+            ui.checkbox(&mut self.view.heatmap, "🔥 mapa ciepła")
+                .on_hover_text("Rozpływ prądu przy prądzie obciążenia: paski niklu kolorowane wg wydzielanego ciepła, ogniwa wg prądu");
             ui.separator();
             if ui
                 .button("🖶 PDF do druku…")
@@ -716,7 +739,24 @@ impl PakieciarkaApp {
                 }
             }
         });
-        draw::draw_legend(ui);
+        let heat = self.view.heatmap.then(|| self.heat(layout, st));
+        if let Some(h) = &heat {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Mapa ciepła przy {:.0} A ·", self.project.load_a));
+                ui.label("zgrzew:");
+                ui.add(egui::DragValue::new(&mut self.project.heat_weld_mohm).range(0.01..=10.0).speed(0.01).suffix(" mΩ/punkt"))
+                    .on_hover_text("Rezystancja jednego punktu zgrzewu. Dobry zgrzew niklu: ok. 0,2–1 mΩ. Punkty na biegunie łączą się równolegle.");
+                ui.label("przewody B+ / B−:");
+                egui::ComboBox::from_id_salt("heat_lead").selected_text(self.project.heat_lead.label()).show_ui(ui, |ui| {
+                    for l in LeadPoint::ALL {
+                        ui.selectable_value(&mut self.project.heat_lead, l, l.label());
+                    }
+                });
+            });
+            draw::draw_heat_legend(ui, h);
+        } else {
+            draw::draw_legend(ui);
+        }
         ui.add_space(4.0);
 
         let g = &self.project.gcode;
@@ -738,7 +778,7 @@ impl PakieciarkaApp {
         let flip_view = Some(self.project.gcode.bottom_flip);
         let mut hovered = None;
         let mut draw_side = |ui: &mut Ui, side: Side| {
-            let v = PackView { side, flip: flip_view, spots, labels: self.view.labels, numbers: self.view.numbers };
+            let v = PackView { side, flip: flip_view, spots, labels: self.view.labels, numbers: self.view.numbers, heat: heat.as_ref() };
             if let Some(i) = draw::draw_pack(ui, layout, &v, egui::vec2(w, h)) {
                 hovered = Some(i);
             }
@@ -758,7 +798,19 @@ impl PakieciarkaApp {
         self.hovered = hovered;
 
         ui.add_space(4.0);
-        if let Some(i) = self.hovered {
+        if let (Some(i), Some(h)) = (self.hovered, &heat) {
+            let c = &layout.cells[i];
+            let avg = self.project.load_a / layout.p.max(1) as f64;
+            ui.label(format!(
+                "Ogniwo #{} · grupa G{} · prąd {:.2} A ({:+.0}% względem średniej {:.2} A) · ciepło w ogniwie i zgrzewach {:.2} W",
+                i + 1,
+                c.group + 1,
+                h.cells[i].current_a,
+                (h.cells[i].current_a / avg.max(1e-9) - 1.0) * 100.0,
+                avg,
+                h.cells[i].heat_w
+            ));
+        } else if let Some(i) = self.hovered {
             let c = &layout.cells[i];
             let cell = &self.project.cell;
             ui.label(format!(
@@ -775,6 +827,9 @@ impl PakieciarkaApp {
         }
 
         ui.add_space(8.0);
+        if let Some(h) = &heat {
+            heat_card(ui, layout, h, self.project.load_a, self.project.heat_lead);
+        }
         let rec = recommendations(&self.project.cell, st, &self.project.strip_settings(), layout.min_series_links, layout.pitch);
         strip_card(ui, &rec.strip);
         ui.columns(2, |cols| {
@@ -976,6 +1031,19 @@ impl PakieciarkaApp {
 // ---------------------------------------------------------------------------
 // pomocnicze
 
+/// Pionowe przewijanie zakładki; `PAKIECIARKA_SCROLL=px` przewija je do zrzutów ekranu (testy).
+fn scroll_area() -> egui::ScrollArea {
+    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+    let mut area = egui::ScrollArea::vertical();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(px) = std::env::var("PAKIECIARKA_SCROLL").ok().and_then(|v| v.parse::<f32>().ok()) {
+        if px > 0.0 {
+            area = area.vertical_scroll_offset(px);
+        }
+    }
+    area
+}
+
 pub(crate) fn card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
     egui::Frame::group(ui.style()).inner_margin(10.0).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -984,6 +1052,78 @@ pub(crate) fn card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {
         add(ui);
     });
     ui.add_space(6.0);
+}
+
+/// Karta „Rozpływ prądu i ciepło” — sumy strat, najgorętsze paski, nierównomierność ogniw w grupach.
+fn heat_card(ui: &mut Ui, layout: &Layout, h: &HeatResult, load_a: f64, lead: LeadPoint) {
+    card(ui, "🔥 Rozpływ prądu i ciepło", |ui| {
+        if !h.converged {
+            ui.colored_label(Color32::from_rgb(220, 70, 60), "Obliczenia nie zbiegły się — wynik może być niedokładny.");
+        }
+        kv_grid(ui, "heat_sum", &[
+            ("Straty w niklu", format!("{:.2} W", h.nickel_w)),
+            ("Straty w zgrzewach", format!("{:.2} W", h.welds_w)),
+            ("Straty w ogniwach (rezystancja wewn.)", format!("{:.2} W", h.cells_w)),
+            ("Razem", format!("{:.2} W", h.total_w())),
+            ("Rezystancja pakietu (przewód–przewód)", format!("{:.1} mΩ, spadek {:.2} V", h.pack_mohm, h.pack_mohm / 1000.0 * load_a)),
+            ("Najgorętszy pasek", format!("{:.2} W przy {:.1} A", h.max_link_w, h.max_link_a)),
+        ]);
+        let red = Color32::from_rgb(220, 70, 60);
+        let over = h.overloaded();
+        if over > 0 {
+            ui.add_space(4.0);
+            ui.colored_label(
+                red,
+                format!(
+                    "⚠ {over} pask{} niklu przenosi więcej niż dopuszcza dobrana taśma — dodaj warstwy na tych odcinkach albo zmień miejsce podłączenia przewodów.",
+                    if over == 1 { "" } else { "ów" }
+                ),
+            );
+        }
+        ui.add_space(6.0);
+        ui.strong("Najgorętsze paski niklu");
+        egui::Grid::new("hot_links").striped(true).num_columns(7).spacing([14.0, 4.0]).show(ui, |ui| {
+            for t in ["Strona", "Ogniwa", "Połączenie", "Prąd", "Dopuszczalny", "Ciepło", "Spadek"] {
+                ui.strong(t);
+            }
+            ui.end_row();
+            for i in h.hottest_links(6) {
+                let (l, lh) = (&layout.links[i], &h.links[i]);
+                ui.label(l.side.label());
+                ui.label(format!("#{} – #{}", l.a + 1, l.b + 1));
+                ui.label(if l.series { "szeregowe" } else { "równoległe" });
+                let cur = RichText::new(format!("{:.1} A", lh.current_a));
+                ui.label(if lh.overloaded() { cur.color(red).strong() } else { cur });
+                ui.label(format!("{:.1} A", lh.rating_a));
+                ui.label(format!("{:.3} W", lh.heat_w));
+                ui.label(format!("{:.1} mV", lh.drop_mv));
+                ui.end_row();
+            }
+        });
+        ui.add_space(6.0);
+        let (worst_g, worst) = h.group_spread.iter().copied().enumerate().fold((0, 0.0), |a, (g, v)| if v > a.1 { (g, v) } else { a });
+        let cur: Vec<f64> = layout.cells.iter().enumerate().filter(|(_, c)| c.group == worst_g).map(|(i, _)| h.cells[i].current_a).collect();
+        let (mn, mx) = cur.iter().fold((f64::MAX, 0.0f64), |(a, b), &x| (a.min(x), b.max(x)));
+        ui.label(format!(
+            "Nierównomierność obciążenia ogniw: największa w grupie G{} — od {:.2} do {:.2} A (rozrzut {:.0}%).",
+            worst_g + 1,
+            mn,
+            mx,
+            worst * 100.0
+        ));
+        if worst > 0.1 && lead != LeadPoint::Center {
+            ui.colored_label(Color32::from_rgb(230, 160, 0), "Wskazówka: przylutuj przewody B+/B− na środku blaszek — prąd rozłoży się równiej.");
+        } else if worst > 0.1 {
+            ui.colored_label(Color32::from_rgb(230, 160, 0), "Wskazówka: grubszy nikiel (więcej warstw) na blaszkach z dużym rozrzutem wyrówna obciążenie ogniw.");
+        }
+        ui.label(
+            RichText::new(
+                "Model orientacyjny: pokazuje, gdzie powstaje ciepło (straty I²R), a nie temperaturę. Nie uwzględnia chłodzenia, przewodów ani różnic między ogniwami.",
+            )
+            .small()
+            .weak(),
+        );
+    });
 }
 
 /// Karta „Łączniki niklowe” — grubość i liczba warstw taśmy dla każdego rodzaju połączenia.
@@ -1034,7 +1174,7 @@ pub(crate) fn strip_card(ui: &mut Ui, plan: &StripPlan) {
         );
         ui.label(
             RichText::new(
-                "Warstwy taśmy układaj jedna na drugiej i zgrzewaj razem (albo kolejno). Dopuszczalny prąd: czysty nikiel 5 A/mm², stal niklowana 1,5 A/mm², miedź+nikiel 15 A/mm² — reguły kciuka. Stal niklowaną rozpoznasz magnesem (przyciąga mocno) i szlifowaniem (rdzewieje).",
+                "Taśma dobrana z 20% zapasem na nierówny rozpływ prądu (sprawdzisz go w mapie ciepła w zakładce Układ). Warstwy taśmy układaj jedna na drugiej i zgrzewaj razem (albo kolejno). Dopuszczalny prąd: czysty nikiel 5 A/mm², stal niklowana 1,5 A/mm², miedź+nikiel 15 A/mm² — reguły kciuka. Stal niklowaną rozpoznasz magnesem (przyciąga mocno) i szlifowaniem (rdzewieje).",
             )
             .small()
             .weak(),

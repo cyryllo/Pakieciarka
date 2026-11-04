@@ -221,16 +221,23 @@ pub struct StripPlan {
     pub series_loss_w: f64,
 }
 
+/// Zapas na nierówny rozpływ prądu (ogniwa i paski bliżej przewodów niosą więcej niż średnio).
+pub const STRIP_MARGIN: f64 = 1.2;
+
 pub fn strip_plan(set: &StripSettings, st: &PackStats, min_series_links: usize, cell_diameter_mm: f64, pitch_mm: f64) -> StripPlan {
     let width = if set.width_mm > 0.0 { set.width_mm } else { auto_strip_width(cell_diameter_mm) };
     let load = st.load_a.max(1.0);
     let links = min_series_links.max(1);
-    let series_current_a = load / links as f64;
-    let parallel_current_a = (load / st.p.max(1) as f64).max(1.0);
+    let per_cell = load / st.p.max(1) as f64;
+    // ogniwo na brzegu złącza (np. w plastrze miodu) ma tylko jeden pasek do następnej grupy
+    // i przeprowadza nim cały swój prąd — pasek nie może być słabszy niż prąd jednego ogniwa
+    let series_current_a = (load / links as f64).max(per_cell);
+    let parallel_current_a = per_cell.max(1.0);
     let terminal_current_a = load / 2.0;
-    let series = recommend_strip(set.material, series_current_a, width, set.max_thickness_mm);
-    let parallel = recommend_strip(set.material, parallel_current_a, width, set.max_thickness_mm);
-    let terminal = recommend_strip(set.material, terminal_current_a, width, set.max_thickness_mm);
+    let pick = |current: f64| recommend_strip(set.material, current * STRIP_MARGIN, width, set.max_thickness_mm);
+    let series = pick(series_current_a);
+    let parallel = pick(parallel_current_a);
+    let terminal = pick(terminal_current_a);
     // rezystancja paska między środkami sąsiednich ogniw
     let area = series.thickness_mm * series.width_mm * series.layers as f64;
     let r_link = set.material.resistivity() * (pitch_mm / 1000.0) / area;

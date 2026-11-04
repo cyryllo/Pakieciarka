@@ -180,12 +180,13 @@ szerokości taśmy i możliwościach zgrzewarki (panel po lewej). Ta sama karta 
 
 | Połączenie | Prąd na pasek | Dlaczego |
 |---|---|---|
-| **Szeregowe** (pomarańczowe na rysunku) | prąd obciążenia ÷ liczba pasków na najsłabszym złączu grup | przez złącza szeregowe płynie cały prąd pakietu, dzielony na paski między grupami |
+| **Szeregowe** (pomarańczowe na rysunku) | większy z: prąd obciążenia ÷ liczba pasków na najsłabszym złączu, prąd jednego ogniwa | przez złącza szeregowe płynie cały prąd pakietu; ogniwo na brzegu złącza (np. w plastrze miodu) ma tylko jeden pasek do następnej grupy i przeprowadza nim cały swój prąd |
 | **Równoległe** (szare) | prąd jednego ogniwa (prąd obciążenia ÷ P) | w pracy wyrównują prąd w grupie; projektowane na prąd ogniwa na wypadek nierównych ogniw albo słabszego zgrzewu |
 | **Bieguny B+ / B−** | połowa prądu obciążenia | blaszka zbiera cały prąd do przewodu głównego — przy przewodzie przylutowanym w środku blaszki płynie po połowie w każdą stronę |
 
 Dla każdego połączenia program podaje taśmę, np. `0.15 × 8 mm` albo `2 warstwy × 0.20 × 8 mm`, i jej dopuszczalny
-prąd. Dobór: najpierw jedna warstwa najcieńszej wystarczającej taśmy, a gdy przekroczyłaby możliwości zgrzewarki —
+prąd. Taśma jest dobierana z **20% zapasem** na nierówny rozpływ prądu — rzeczywisty rozkład pokaże
+[mapa ciepła](#mapa-ciepła). Dobór: najpierw jedna warstwa najcieńszej wystarczającej taśmy, a gdy przekroczyłaby możliwości zgrzewarki —
 kilka warstw. Dopuszczalna gęstość prądu (reguła kciuka): czysty nikiel 5 A/mm², stal niklowana 1,5 A/mm²,
 miedź + nikiel 15 A/mm². Czerwona wartość oznacza, że nawet 4 warstwy nie wystarczą.
 
@@ -245,6 +246,44 @@ Najechanie kursorem na ogniwo pokazuje pod rysunkiem: numer, grupę, po której 
 grupy względem B−.
 
 ![Plaster miodu z zaznaczonymi punktami zgrzewów](img/04-uklad-plaster.png)
+
+### Mapa ciepła
+
+Opcja **🔥 mapa ciepła** liczy rozpływ prądu w pakiecie przy *prądzie obciążenia* z panelu po lewej i pokazuje,
+**gdzie powstaje najwięcej ciepła** (straty I²R). To nie jest temperatura — program nie zna chłodzenia ani obudowy —
+ale dobrze widać, które paski niklu i które ogniwa pracują najciężej.
+
+![Mapa ciepła — przewody przylutowane na początku blaszek](img/15-mapa-ciepla.png)
+
+- **Paski niklu** są kolorowane od niebieskiego (najmniej ciepła) do czerwonego (najgorętszy pasek w pakiecie).
+- **Ogniwa** są kolorowane wg prądu względem średniej w grupie: zielony = średnia, czerwony = +20% i więcej,
+  niebieski = −20% i mniej. Pod biegunem zamiast numeru grupy jest prąd ogniwa.
+- **Obwódka ⚡ B+ / ⚡ B−** pokazuje, gdzie przylutowany jest przewód główny.
+
+Ustawienia nad rysunkiem:
+
+| Pole | Opis |
+|---|---|
+| **zgrzew** | rezystancja jednego punktu zgrzewu (domyślnie 0,5 mΩ; dobry zgrzew niklu to ok. 0,2–1 mΩ). Punkty na biegunie łączą się równolegle — ich liczba jest brana z zakładki G-code |
+| **przewody B+ / B−** | gdzie przewód główny jest przylutowany do blaszki bieguna: środek, początek albo koniec blaszki |
+
+Model uwzględnia: rezystancję każdego paska niklu (materiał, grubość, warstwy i szerokość z karty *Łączniki
+niklowe*, długość między ogniwami), zgrzewy, rezystancję wewnętrzną ogniw i miejsce podłączenia przewodów.
+
+![Wyniki mapy ciepła](img/16-mapa-ciepla-wyniki.png)
+
+Karta **🔥 Rozpływ prądu i ciepło** pod rysunkiem podaje:
+
+- straty w niklu, zgrzewach i ogniwach, razem;
+- rezystancję pakietu między przewodami i spadek napięcia przy prądzie obciążenia;
+- **najgorętsze paski** — strona, ogniwa, rodzaj połączenia, prąd, **dopuszczalny prąd dobranej taśmy**, ciepło,
+  spadek napięcia. Prąd na czerwono = pasek przeciążony: dodaj warstwy na tym odcinku albo zmień miejsce
+  podłączenia przewodów;
+- **nierównomierność obciążenia** ogniw w najgorszej grupie i wskazówkę, co poprawić.
+
+> Przykład: w pakiecie 14S10P z przewodami na początku blaszek ogniwa przy przewodzie dostają 6,7 A, a najdalsze
+> 5,6 A (rozrzut 18%), a pierwszy pasek blaszki bieguna niesie ponad 50 A. Przy przewodach na środku blaszek
+> rozkład jest dużo równiejszy.
 
 ### Pod rysunkiem
 
