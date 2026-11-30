@@ -49,7 +49,17 @@ scripts/install-local.sh       # instalacja do ~/.local/bin + wpis w menu i ikon
 scripts/install-local.sh --uninstall
 ```
 
-### Pakiet .deb (Debian 13, Ubuntu 24.04 i nowsze)
+### Instalacja z repozytorium (Debian, Ubuntu i pochodne)
+
+    curl -fsSLo /tmp/cyryllo-archive-keyring.deb https://deb.cyryllo.pl/cyryllo-archive-keyring.deb
+    sudo apt install /tmp/cyryllo-archive-keyring.deb
+    sudo apt update && sudo apt install pakieciarka
+
+Kolejne wersje przychodzą ze zwykłą aktualizacją systemu. Pozostałe programy: https://deb.cyryllo.pl
+
+Wymagania: Debian 12, Ubuntu 22.04 lub nowsze (amd64, glibc ≥ 2.35).
+
+### Pakiet .deb z kodu
 
 ```sh
 scripts/build-deb.sh           # -> dist/pakieciarka_<wersja>_amd64.deb (podbija wersję)
@@ -57,7 +67,10 @@ sudo apt install ./dist/pakieciarka_<wersja>_amd64.deb
 sudo apt remove pakieciarka
 ```
 
-Pakiet instaluje program do `/usr/bin`, wpis w menu i ikonę. Wymaga glibc ≥ 2.39.
+Binarka do `.deb` i AppImage jest budowana w kontenerze `ubuntu:22.04` (`scripts/build-linux-binary.sh`,
+wymaga Dockera), dzięki czemu działa na Debianie 12 / Ubuntu 22.04 i nowszych. `--native` buduje na tym
+komputerze (szybciej, ale binarka wymaga wtedy glibc tego systemu). Pakiet instaluje program do `/usr/bin`,
+wpis w menu i ikony.
 
 ### macOS (.dmg)
 

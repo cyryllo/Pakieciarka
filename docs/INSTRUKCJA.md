@@ -26,7 +26,7 @@ sterowanej przez FluidNC / GRBL.
 
 ## 1. Instalacja i uruchomienie
 
-### Linux — AppImage (zalecane)
+### Linux — AppImage (bez instalacji)
 
 AppImage to jeden plik, który działa bez instalacji.
 
@@ -42,7 +42,19 @@ scripts/install-local.sh            # instaluje najnowszy AppImage z dist/ do ~/
 scripts/install-local.sh --uninstall
 ```
 
-### Linux — pakiet .deb (Debian 13, Ubuntu 24.04 i nowsze)
+### Linux — z repozytorium (Debian, Ubuntu i pochodne, zalecane)
+
+```sh
+curl -fsSLo /tmp/cyryllo-archive-keyring.deb https://deb.cyryllo.pl/cyryllo-archive-keyring.deb
+sudo apt install /tmp/cyryllo-archive-keyring.deb
+sudo apt update && sudo apt install pakieciarka
+```
+
+Kolejne wersje przychodzą ze zwykłą aktualizacją systemu. Pozostałe programy: https://deb.cyryllo.pl
+
+Wymagania: Debian 12, Ubuntu 22.04 lub nowsze (amd64).
+
+### Linux — pakiet .deb pobrany z GitHuba
 
 ```sh
 sudo apt install ./pakieciarka_*_amd64.deb     # instalacja (program trafia do menu aplikacji)

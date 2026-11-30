@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Buduje dist/pakieciarka_<wersja>_amd64.deb (Debian 13 / Ubuntu 24.04 i nowsze — wymaga glibc 2.39).
+# Buduje dist/pakieciarka_<wersja>_amd64.deb dla repozytorium deb.cyryllo.pl i wydań na GitHubie.
+# Binarka powstaje w kontenerze ubuntu:22.04 (glibc 2.35) → Debian 12, Ubuntu 22.04 i nowsze.
 # Każdy build podbija ostatnią cyfrę wersji w Cargo.toml (0.1.4 -> 0.1.5); --no-bump pomija to.
+# --native: binarka z tego komputera zamiast kontenera (tylko do testów — wymaga nowszego glibc).
 # Instalacja: sudo apt install ./dist/pakieciarka_<wersja>_amd64.deb
 set -euo pipefail
 
@@ -9,24 +11,38 @@ cd "$ROOT"
 
 ARCH="amd64"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-if [[ "${1:-}" != "--no-bump" ]]; then
+BUMP=1
+NATIVE=""
+for a in "$@"; do
+    case "$a" in
+        --no-bump) BUMP="" ;;
+        --native) NATIVE="--native" ;;
+        *) echo "nieznana opcja: $a" >&2; exit 1 ;;
+    esac
+done
+if [[ -n "$BUMP" ]]; then
     NEW="${VERSION%.*}.$(( ${VERSION##*.} + 1 ))"
     sed -i "0,/^version = \"$VERSION\"/s//version = \"$NEW\"/" Cargo.toml
     echo "==> wersja $VERSION -> $NEW"
     VERSION="$NEW"
 fi
 
-echo "==> cargo build --release"
-cargo build --release -p pakieciarka
+BIN="$(scripts/build-linux-binary.sh $NATIVE)"
+# minimalna wersja glibc wynikająca z symboli binarki
+GLIBC="$(objdump -T "$BIN" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -1)"
+echo "==> binarka wymaga glibc >= $GLIBC"
 
 PKG="$ROOT/target/deb/pakieciarka_${VERSION}_${ARCH}"
 OUT="$ROOT/dist/pakieciarka_${VERSION}_${ARCH}.deb"
 
 echo "==> składam pakiet"
 rm -rf "${PKG:?}"
-install -Dm755 target/release/pakieciarka            "$PKG/usr/bin/pakieciarka"
+install -Dm755 "$BIN"                                "$PKG/usr/bin/pakieciarka"
 install -Dm644 app/assets/pakieciarka.desktop        "$PKG/usr/share/applications/pakieciarka.desktop"
 install -Dm644 app/assets/pakieciarka-256.png        "$PKG/usr/share/icons/hicolor/256x256/apps/pakieciarka.png"
+for s in 32 48 64 128 512; do
+    install -Dm644 "app/assets/icons/pakieciarka-$s.png" "$PKG/usr/share/icons/hicolor/${s}x${s}/apps/pakieciarka.png"
+done
 install -Dm644 app/assets/pakieciarka.svg            "$PKG/usr/share/icons/hicolor/scalable/apps/pakieciarka.svg"
 
 DOC="$PKG/usr/share/doc/pakieciarka"
@@ -68,14 +84,17 @@ Priority: optional
 Architecture: $ARCH
 Maintainer: Cyryl Sochacki <cyrylsochacki@gmail.com>
 Installed-Size: $(du -sk "$PKG/usr" | cut -f1)
-Depends: libc6 (>= 2.39), libgcc-s1, libgl1, libegl1, libxkbcommon0, libwayland-client0 | libx11-6
+Depends: libc6 (>= $GLIBC), libgcc-s1, libgl1, libegl1, libxkbcommon0, libwayland-client0 | libx11-6
 Recommends: libwayland-egl1, libx11-xcb1, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, libdbus-1-3, xdg-desktop-portal, xdg-utils
 Homepage: https://github.com/cyryllo/Pakieciarka
-Description: konfigurator pakietów akumulatorów 18650/21700
- Pakieciarka projektuje pakiety akumulatorów z ogniw cylindrycznych:
- kalkulator parametrów, rysunki połączeń niklem i odczepów balansera,
- dobór taśmy, druk PDF w skali 1:1 do ręcznego zgrzewania oraz generator
- G-code dla zgrzewarki CNC (FluidNC / GRBL).
+Description: battery pack designer for 18650/21700 cells
+ Pakieciarka designs battery packs from cylindrical cells: pack calculator,
+ nickel strip and balance-lead wiring diagrams, strip sizing, current
+ distribution heat map, BMS selection and wiring, 1:1 PDF printouts for
+ manual spot welding and G-code for a CNC spot welder (FluidNC / GRBL).
+ .
+ Interfejs po polsku. Konfigurator pakietów akumulatorów z rysunkami
+ połączeń, drukiem PDF i generatorem G-code dla zgrzewarki.
 CTRL
 # stałe uprawnienia niezależnie od umask
 find "$PKG" -type d -exec chmod 755 {} +

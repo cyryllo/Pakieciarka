@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Buduje dist/Pakieciarka-<wersja>-x86_64.AppImage
+# Binarka powstaje w kontenerze ubuntu:22.04 (glibc 2.35) → działa na Debianie 12, Ubuntu 22.04 i nowszych.
 # Każdy build podbija ostatnią cyfrę wersji w Cargo.toml (0.1.4 -> 0.1.5); --no-bump pomija to.
+# --native: binarka z tego komputera zamiast kontenera (szybciej, ale wymaga nowszego glibc).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,7 +10,16 @@ cd "$ROOT"
 
 ARCH="x86_64"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-if [[ "${1:-}" != "--no-bump" ]]; then
+BUMP=1
+NATIVE=""
+for a in "$@"; do
+    case "$a" in
+        --no-bump) BUMP="" ;;
+        --native) NATIVE="--native" ;;
+        *) echo "nieznana opcja: $a" >&2; exit 1 ;;
+    esac
+done
+if [[ -n "$BUMP" ]]; then
     NEW="${VERSION%.*}.$(( ${VERSION##*.} + 1 ))"
     sed -i "0,/^version = \"$VERSION\"/s//version = \"$NEW\"/" Cargo.toml
     echo "==> wersja $VERSION -> $NEW"
@@ -19,8 +30,7 @@ APPIMAGETOOL="$TOOLS/appimagetool-$ARCH.AppImage"
 APPDIR="$ROOT/target/AppDir"
 OUT="$ROOT/dist/Pakieciarka-$VERSION-$ARCH.AppImage"
 
-echo "==> cargo build --release"
-cargo build --release -p pakieciarka
+BIN="$(scripts/build-linux-binary.sh $NATIVE)"
 
 if [[ ! -x "$APPIMAGETOOL" ]]; then
     echo "==> pobieram appimagetool"
@@ -32,7 +42,7 @@ fi
 
 echo "==> składam AppDir"
 rm -rf "$APPDIR"
-install -Dm755 target/release/pakieciarka            "$APPDIR/usr/bin/pakieciarka"
+install -Dm755 "$BIN"                                "$APPDIR/usr/bin/pakieciarka"
 install -Dm644 app/assets/pakieciarka.desktop        "$APPDIR/usr/share/applications/pakieciarka.desktop"
 install -Dm644 app/assets/pakieciarka-256.png        "$APPDIR/usr/share/icons/hicolor/256x256/apps/pakieciarka.png"
 install -Dm644 app/assets/pakieciarka.svg            "$APPDIR/usr/share/icons/hicolor/scalable/apps/pakieciarka.svg"
