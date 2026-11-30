@@ -2,3 +2,4 @@
 /app/dist
 *.gcode
 dist/
+CLAUDE.md
